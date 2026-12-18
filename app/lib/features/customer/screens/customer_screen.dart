@@ -116,6 +116,66 @@ class _CustomerScreenState extends State<CustomerScreen>
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 12),
+                  if (widget.auth.statusError != null) ...[
+                    Card(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              widget.auth.statusError!,
+                              style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                            ),
+                            OutlinedButton(
+                              onPressed: widget.auth.isBusy ? null : widget.auth.retryAuthState,
+                              child: Text(widget.auth.isBusy ? 'Checking…' : 'Retry account check'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (widget.auth.registrationError != null) ...[
+                    Card(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              widget.auth.registrationError!,
+                              style: TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onErrorContainer,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            OutlinedButton(
+                              onPressed: widget.auth.isRegisteringCustomer
+                                  ? null
+                                  : widget.auth.retryCustomerRegistration,
+                              child: Text(
+                                widget.auth.isRegisteringCustomer
+                                    ? 'Retrying setup…'
+                                    : 'Retry customer setup',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ] else if (widget.auth.isRegisteringCustomer) ...[
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 8),
+                    const Text('Preparing your customer account…'),
+                    const SizedBox(height: 12),
+                  ],
                   if (_cart.isDemo) ...[
                     const Text(
                       'Development demo • Sample cart and prices. '
@@ -124,7 +184,9 @@ class _CustomerScreenState extends State<CustomerScreen>
                     const SizedBox(height: 24),
                   ],
                   if (widget.demoPaymentEnabled) ...[
-                    const Text('Software demonstration • Product events are simulated by the operator. Payments are simulated; no money is charged.'),
+                    const Text(
+                      'Software demonstration • Product events are simulated by the operator. Payments are simulated; no money is charged.',
+                    ),
                     const SizedBox(height: 16),
                   ],
                   ..._content(context),

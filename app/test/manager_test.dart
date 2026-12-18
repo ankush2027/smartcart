@@ -5,7 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smartcart/app.dart';
-import 'package:smartcart/features/auth/data/in_memory_auth_repository.dart';
+import 'package:smartcart/features/auth/data/auth_repository.dart';
 import 'package:smartcart/features/auth/models/auth_user.dart';
 import 'package:smartcart/features/manager/controllers/manager_controller.dart';
 import 'package:smartcart/features/manager/data/manager_repository.dart';
@@ -24,17 +24,29 @@ class TestManagerRepository implements ManagerRepository {
   }
 }
 
+class ManagerAuthRepository implements AuthRepository {
+  AuthUser? _user = const AuthUser(uid: 'test-manager', role: UserRole.manager);
+  @override
+  AuthUser? get currentUser => _user;
+  @override
+  Future<AuthUser> signIn({
+    required String email,
+    required String password,
+  }) async =>
+      _user = const AuthUser(uid: 'test-manager', role: UserRole.manager);
+  @override
+  Future<void> signOut() async {
+    _user = null;
+  }
+}
+
 ManagerOverview emptyOverview() =>
     ManagerOverview(activeCarts: [], alerts: [], events: []);
 Future<void> showManager(
   WidgetTester tester,
   ManagerRepository repository,
 ) async {
-  final auth = InMemoryAuthRepository(delay: Duration.zero)
-    ..selectedRole = UserRole.manager;
-  await tester.runAsync(
-    () => auth.signIn(email: 'demo@example.test', password: 'demo'),
-  );
+  final auth = ManagerAuthRepository();
   await tester.pumpWidget(
     SmartCartApp(
       cartRepository: MockCartRepository(),
@@ -128,7 +140,8 @@ void main() {
     await reveal(tester, 'Logout');
     await tester.tap(find.text('Logout'));
     await tester.pumpAndSettle();
-    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(find.text('Customer Login'), findsOneWidget);
+    expect(find.text('Manager Login'), findsOneWidget);
   });
   testWidgets('all empty collections have valid explanatory states', (
     tester,
@@ -179,7 +192,8 @@ void main() {
     await tester.pumpAndSettle();
     pending.complete(emptyOverview());
     await tester.pumpAndSettle();
-    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(find.text('Customer Login'), findsOneWidget);
+    expect(find.text('Manager Login'), findsOneWidget);
     expect(find.text('Manager Dashboard'), findsNothing);
     expect(tester.takeException(), isNull);
   });

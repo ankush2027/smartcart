@@ -76,6 +76,21 @@ def test_available_cart_creates_owned_empty_session_from_verified_uid(firebase):
     assert firebase.node(f'sessions/{sid}/bill_items') is None
 
 
+def test_all_five_demo_carts_pair_independently_with_isolated_customers(firebase, monkeypatch):
+    carts = [f'CART-{number:03d}' for number in range(1, 6)]
+    monkeypatch.setenv('SMARTCART_ALLOWED_CARTS', ','.join(carts))
+    results = [pair_http(uid=f'customer-{index}', cart=cart)
+               for index, cart in enumerate(carts, start=1)]
+    assert [response.status_code for response in results] == [200] * 5
+    sessions = [response.get_json()['session_id'] for response in results]
+    assert len(set(sessions)) == 5
+    assert [billing.get_session_meta(sid)['cart_id'] for sid in sessions] == carts
+    assert [billing.get_session_meta(sid)['customer_uid'] for sid in sessions] == [
+        f'customer-{index}' for index in range(1, 6)
+    ]
+    assert len(session_rows()) == 5
+
+
 def test_reconnect_preserves_nonempty_bill_history_and_firebase(firebase):
     add_product('Snack', 'snack', 10, 75, 'Snack')
     sid = pair_http().get_json()['session_id']

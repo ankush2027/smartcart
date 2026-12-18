@@ -52,3 +52,5 @@ __pycache__/
 /data/**/*.lock
 /config/demo-deployment.conf
 /logs/
+
+/data/demo-payment-users.json

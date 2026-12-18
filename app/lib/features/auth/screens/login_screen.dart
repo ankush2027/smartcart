@@ -5,9 +5,16 @@ import '../models/auth_user.dart';
 import 'signup_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.controller});
+  const LoginScreen({
+    super.key,
+    required this.controller,
+    this.role = UserRole.customer,
+    this.onBack,
+  });
 
   final AuthController controller;
+  final UserRole role;
+  final VoidCallback? onBack;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -39,13 +46,20 @@ class _LoginScreenState extends State<LoginScreen> {
     FocusScope.of(context).unfocus();
     final password = _password.text;
     _password.clear();
-    await widget.controller.signIn(email: _email.text, password: password);
+    await widget.controller.signIn(
+      email: _email.text,
+      password: password,
+      expectedRole: widget.role,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     if (_signingUp) {
-      return SignupScreen(controller: widget.controller, onLogin: () => _showSignup(false));
+      return SignupScreen(
+        controller: widget.controller,
+        onLogin: () => _showSignup(false),
+      );
     }
     final auth = widget.controller;
     final theme = Theme.of(context);
@@ -62,6 +76,15 @@ class _LoginScreenState extends State<LoginScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (widget.onBack != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: auth.isBusy ? null : widget.onBack,
+                          icon: const Icon(Icons.arrow_back),
+                          label: const Text('Choose account type'),
+                        ),
+                      ),
                     Icon(
                       Icons.shopping_cart_outlined,
                       size: 48,
@@ -75,59 +98,11 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Welcome Back',
+                      '${widget.role.label} Login',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.titleLarge,
                     ),
                     const SizedBox(height: 28),
-                    if (auth.supportsDevelopmentRoles) ...[
-                      Card.filled(
-                        margin: EdgeInsets.zero,
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                'Development demo only',
-                                style: theme.textTheme.titleSmall,
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                'Use a made-up email and password. '
-                                'No real authentication is connected. '
-                                'Choose a temporary test role below.',
-                              ),
-                              const SizedBox(height: 12),
-                              DropdownButtonFormField<UserRole>(
-                                isExpanded: true,
-                                initialValue: auth.developmentRole,
-                                decoration: const InputDecoration(
-                                  labelText: 'Temporary test role',
-                                  border: OutlineInputBorder(),
-                                ),
-                                items: UserRole.values
-                                    .map(
-                                      (role) => DropdownMenuItem(
-                                        value: role,
-                                        child: Text(role.label),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: auth.isBusy
-                                    ? null
-                                    : (role) {
-                                        if (role != null) {
-                                          auth.selectDevelopmentRole(role);
-                                        }
-                                      },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
                     TextFormField(
                       controller: _email,
                       enabled: !auth.isBusy,
@@ -162,9 +137,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               : 'Hide password',
                           onPressed: auth.isBusy
                               ? null
-                              : () => setState(() {
-                                  _obscurePassword = !_obscurePassword;
-                                }),
+                              : () => setState(
+                                  () => _obscurePassword = !_obscurePassword,
+                                ),
                           icon: Icon(
                             _obscurePassword
                                 ? Icons.visibility
@@ -172,8 +147,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       ),
-                      validator: (value) =>
-                          value == null || value.trim().isEmpty
+                      validator: (value) => value == null || value.isEmpty
                           ? 'Password is required.'
                           : null,
                     ),
@@ -189,6 +163,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                     const SizedBox(height: 24),
                     FilledButton(
+                      key: const Key('submit_sign_in'),
                       onPressed: auth.isBusy ? null : _submit,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -201,24 +176,18 @@ class _LoginScreenState extends State<LoginScreen> {
                                   semanticsLabel: 'Signing in',
                                 ),
                               )
-                            : const Text('Sign In'),
+                            : Text('Sign In as ${widget.role.label}'),
                       ),
                     ),
-                    if (auth.supportsGoogleAuthentication) ...[
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        key: const Key('google_sign_in'),
-                        onPressed: auth.isBusy ? null : auth.signInWithGoogle,
-                        icon: const Icon(Icons.account_circle_outlined),
-                        label: const Text('Continue with Google'),
-                      ),
-                    ],
-                    if (auth.supportsRegistration) ...[
+                    if (widget.role == UserRole.customer &&
+                        auth.supportsRegistration) ...[
                       const SizedBox(height: 12),
                       TextButton(
                         key: const Key('open_signup'),
                         onPressed: auth.isBusy ? null : () => _showSignup(true),
-                        child: const Text('New to SmartCart? Sign Up'),
+                        child: const Text(
+                          'New to SmartCart? Create a customer account',
+                        ),
                       ),
                     ],
                   ],

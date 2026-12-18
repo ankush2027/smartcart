@@ -20,6 +20,17 @@ SKU_CATALOG = {
     "LAYS_25G": ManualSKU("LAYS_25G", "Lays", 25),
 }
 
+# The trained checkpoint has one generic noodles class while the billing
+# catalogue keeps the ₹5 and ₹10 SKUs distinct. The operator selects the SKU;
+# this explicit model alias only validates the shared visual class.
+MODEL_CLASS_BY_SKU_CLASS = {
+    "LIFEBUOY": "Lifebuoy",
+    "MAGGI_5": "1 to 3 Noodles",
+    "MAGGI_10": "1 to 3 Noodles",
+    "COCA_COLA": "Coca Cola",
+    "LAYS_25G": "Lays",
+}
+
 class ManualInputRejected(ValueError):
     pass
 

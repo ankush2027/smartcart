@@ -18,6 +18,8 @@ class SwitchingAuth implements AuthRepository, AuthStateSource {
   final events = StreamController<AuthUser?>.broadcast(sync: true);
   @override
   Stream<AuthUser?> get authStateChanges => events.stream;
+  @override
+  Future<void> retryAuthState() async {}
   void switchTo(String uid) {
     currentUser = AuthUser(uid: uid, role: UserRole.customer);
     events.add(currentUser);
@@ -228,7 +230,9 @@ void main() {
       await tester.tap(find.text('Connect Cart'));
       await tester.pump();
       expect(
-        tester.widget<FilledButton>(find.byKey(const Key('connect_cart'))).onPressed,
+        tester
+            .widget<FilledButton>(find.byKey(const Key('connect_cart')))
+            .onPressed,
         isNull,
       );
       api.pending.complete();
@@ -246,7 +250,7 @@ void main() {
       await tester.scrollUntilVisible(find.text('Logout'), 300);
       await tester.tap(find.text('Logout'));
       await tester.pumpAndSettle();
-      expect(find.text('Welcome Back'), findsOneWidget);
+      expect(find.text('Customer Login'), findsOneWidget);
       expect(repo.events.hasListener, isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(repo.dispose);
@@ -280,7 +284,7 @@ void main() {
     await tester.pumpAndSettle();
     api.pending.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(find.text('Customer Login'), findsOneWidget);
     expect(find.text('OLD-CART'), findsNothing);
     expect(repo.events.hasListener, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());

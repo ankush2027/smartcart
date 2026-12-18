@@ -42,7 +42,6 @@ class FakeFirebaseAuth extends Fake implements FirebaseAuth {
   User? currentUser;
   FakeUser nextUser = FakeUser('firebase-customer-uid');
   String? failureCode;
-  AuthProvider? lastProvider;
   @override
   Stream<User?> idTokenChanges() async* {
     yield currentUser;
@@ -70,16 +69,6 @@ class FakeFirebaseAuth extends Fake implements FirebaseAuth {
   }
 
   @override
-  Future<UserCredential> signInWithProvider(AuthProvider provider) async {
-    lastProvider = provider;
-    if (failureCode != null) {
-      throw FirebaseAuthException(code: failureCode!, message: 'private provider diagnostic');
-    }
-    change(nextUser);
-    return FakeCredential(nextUser);
-  }
-
-  @override
   Future<void> signOut() async => change(null);
 }
 
@@ -100,51 +89,48 @@ void main() {
   Future<AuthUser> signIn() =>
       repository.signIn(email: 'manager@example.test', password: 'test-only');
 
-  test('customer preserves Firebase UID and production has no role selector capability', () async {
-    final user = await signIn();
-    expect(user.uid, 'firebase-customer-uid');
-    expect(user.role, UserRole.customer);
-    expect(repository, isNot(isA<DevelopmentRoleSelection>()));
-    final controller = AuthController(repository);
-    await flush();
-    controller.selectDevelopmentRole(UserRole.manager);
-    expect(controller.supportsDevelopmentRoles, isFalse);
-    expect(controller.user!.role, UserRole.customer);
-    controller.dispose();
-  });
+  test(
+    'customer preserves Firebase UID and role comes only from verified claims',
+    () async {
+      final user = await signIn();
+      expect(user.uid, 'firebase-customer-uid');
+      expect(user.role, UserRole.customer);
+      final controller = AuthController(repository);
+      await flush();
+      expect(controller.user!.role, UserRole.customer);
+      controller.dispose();
+    },
+  );
 
-  test('Google customer sign-in creates an authenticated Firebase customer and provisions idempotently', () async {
-    final fakeUser = FakeUser('google-new-customer');
+  test('Firebase login keeps backend customer provisioning separate and idempotent', () async {
+    final fakeUser = FakeUser('email-new-customer');
     firebase.nextUser = fakeUser;
     var registrations = 0;
-    final googleRepository = FirebaseAuthRepository(
+    final customerRepository = FirebaseAuthRepository(
       firebaseAuth: firebase,
-      googleCredentialFlow: () async {
-        firebase.change(firebase.nextUser);
-        return FakeCredential(firebase.nextUser);
-      },
       registerCustomer: (user) async {
-        expect(user.uid, 'google-new-customer');
+        expect(user.uid, 'email-new-customer');
         registrations++;
       },
     );
-    final first = await googleRepository.signInWithGoogle();
-    final second = await googleRepository.signInWithGoogle();
-    expect(first.uid, 'google-new-customer');
+    final first = await customerRepository.signIn(
+      email: 'new@example.test',
+      password: 'password',
+    );
+    final second = await customerRepository.signIn(
+      email: 'new@example.test',
+      password: 'password',
+    );
+    expect(first.uid, 'email-new-customer');
     expect(first.role, UserRole.customer);
     expect(second.uid, first.uid);
-    expect(registrations, 2); // backend endpoint is an idempotent upsert
-    googleRepository.dispose();
+    expect(registrations, 0);
+    await customerRepository.ensureCustomerRegistered();
+    expect(registrations, 1);
+    customerRepository.dispose();
   });
 
-  test('Google provider failure remains signed out and returns a safe error', () async {
-    firebase.failureCode = 'operation-not-allowed';
-    await expectLater(repository.signInWithGoogle(), throwsA(isA<AuthFailure>()));
-    expect(repository.currentUser, isNull);
-    expect(firebase.currentUser, isNull);
-  });
-
-  test('existing email customer login reuses Firebase UID and idempotent backend provisioning', () async {
+  test('existing email customer login reuses Firebase UID', () async {
     var registrations = 0;
     final existing = FakeUser('existing-customer');
     firebase.nextUser = existing;
@@ -155,12 +141,90 @@ void main() {
         registrations++;
       },
     );
-    final first = await emailRepository.signIn(email: 'existing@example.test', password: 'password');
-    final second = await emailRepository.signIn(email: 'existing@example.test', password: 'password');
+    final first = await emailRepository.signIn(
+      email: 'existing@example.test',
+      password: 'password',
+    );
+    final second = await emailRepository.signIn(
+      email: 'existing@example.test',
+      password: 'password',
+    );
     expect(first.uid, second.uid);
-    expect(registrations, 2);
+    expect(registrations, 0);
     emailRepository.dispose();
   });
+
+  test('temporary backend registration failure keeps Firebase login and supports retry', () async {
+    var attempts = 0;
+    final user = FakeUser('still-authenticated');
+    firebase.nextUser = user;
+    final authRepository = FirebaseAuthRepository(
+      firebaseAuth: firebase,
+      registerCustomer: (_) async {
+        attempts++;
+        if (attempts == 1) {
+          throw const AuthFailure(
+            'Customer backend is unavailable. Retry setup.',
+          );
+        }
+      },
+    );
+    final controller = AuthController(authRepository);
+    await flush();
+    await controller.signIn(
+      email: 'customer@example.test',
+      password: 'password',
+      expectedRole: UserRole.customer,
+    );
+    expect(controller.user?.uid, 'still-authenticated');
+    expect(firebase.currentUser?.uid, 'still-authenticated');
+    expect(controller.registrationError, contains('backend is unavailable'));
+    await controller.retryCustomerRegistration();
+    expect(attempts, 2);
+    expect(controller.user?.uid, 'still-authenticated');
+    expect(controller.registrationError, isNull);
+    controller.dispose();
+    authRepository.dispose();
+  });
+
+  test('manager entry rejects a customer token claim and signs out', () async {
+    final controller = AuthController(repository);
+    await flush();
+    await controller.signIn(
+      email: 'customer@example.test',
+      password: 'password',
+      expectedRole: UserRole.manager,
+    );
+    expect(controller.user, isNull);
+    expect(firebase.currentUser, isNull);
+    expect(controller.error, contains('does not have Manager access'));
+    controller.dispose();
+  });
+
+  test(
+    'status claim lookup errors preserve Firebase session and can be retried',
+    () async {
+      final user = FakeUser('restored-customer')
+        ..pending = Completer<IdTokenResult>();
+      firebase.currentUser = user;
+      final controller = AuthController(repository);
+      await flush();
+      expect(controller.isBusy, isTrue);
+      expect(controller.user, isNull);
+      user.pending!.completeError(
+        FirebaseAuthException(code: 'network-request-failed'),
+      );
+      await flush();
+      expect(controller.user, isNull);
+      expect(firebase.currentUser, same(user));
+      expect(controller.statusError, contains('Network unavailable'));
+      user.pending = null;
+      await controller.retryAuthState();
+      expect(controller.user?.uid, 'restored-customer');
+      expect(controller.statusError, isNull);
+      controller.dispose();
+    },
+  );
 
   for (final claim in [
     null,
@@ -229,7 +293,7 @@ void main() {
     },
   );
 
-  test('failed same-user token refresh clears authorization', () async {
+  test('failed same-user token refresh preserves last authorized dashboard with a status error', () async {
     final controller = AuthController(repository);
     await flush();
     await controller.signIn(email: 'a@example.test', password: 'test');
@@ -239,8 +303,9 @@ void main() {
     await flush();
     pending.completeError(FirebaseAuthException(code: 'invalid-user-token'));
     await flush();
-    expect(controller.user, isNull);
-    expect(repository.currentUser, isNull);
+    expect(controller.user?.uid, 'firebase-customer-uid');
+    expect(repository.currentUser?.uid, 'firebase-customer-uid');
+    expect(controller.statusError, contains('session expired'));
     controller.dispose();
   });
 
@@ -288,7 +353,7 @@ void main() {
   );
 
   test(
-    'claim lookup failure clears prior manager and signs Firebase out',
+    'claim lookup failure is reported without signing the Firebase user out',
     () async {
       await signIn();
       final pending = Completer<IdTokenResult>();
@@ -301,19 +366,21 @@ void main() {
       );
       await expectation;
       expect(repository.currentUser, isNull);
-      expect(firebase.currentUser, isNull);
+      expect(firebase.currentUser?.uid, 'new-user');
     },
   );
 
   for (final entry in {
     'invalid-credential': 'Incorrect email or password.',
     'wrong-password': 'Incorrect email or password.',
-    'user-not-found': 'Incorrect email or password.',
+    'user-not-found': 'No account was found for this email. Check the address or create a customer account.',
     'invalid-email': 'Please enter a valid email address.',
     'user-disabled': 'This account has been disabled.',
-    'network-request-failed': 'Check your connection and try again.',
+    'network-request-failed':
+        'Network unavailable. Check your connection and try again.',
     'too-many-requests': 'Too many attempts. Please try again later.',
-    'unknown': 'Unable to sign in. Please try again.',
+    'unknown':
+        'Unable to check your account status. Check your connection and retry.',
   }.entries) {
     test('safe error mapping: ${entry.key}', () async {
       firebase.failureCode = entry.key;
@@ -343,8 +410,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Temporary test role'), findsNothing);
-        expect(find.text('Development demo only'), findsNothing);
+        await tester.tap(
+          find.text(manager ? 'Manager Login' : 'Customer Login'),
+        );
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.widgetWithText(TextFormField, 'Email'),
           'manager@example.test',
@@ -353,7 +422,9 @@ void main() {
           find.widgetWithText(TextFormField, 'Password'),
           'test-only',
         );
-        await tester.tap(find.text('Sign In'));
+        await tester.tap(
+          find.text(manager ? 'Sign In as Manager' : 'Sign In as Customer'),
+        );
         await tester.pumpAndSettle();
         expect(
           find.text(manager ? 'Manager Dashboard' : 'Customer Cart'),
@@ -383,11 +454,8 @@ void main() {
         await tester.scrollUntilVisible(find.text('Logout'), 300);
         await tester.tap(find.text('Logout'));
         await tester.pumpAndSettle();
-        expect(find.text('Welcome Back'), findsOneWidget);
-        expect(
-          Navigator.of(tester.element(find.text('Welcome Back'))).canPop(),
-          isFalse,
-        );
+        expect(find.text('Customer Login'), findsOneWidget);
+        expect(find.text('Manager Login'), findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );

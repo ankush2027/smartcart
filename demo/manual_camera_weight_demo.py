@@ -8,20 +8,50 @@ from __future__ import annotations
 import argparse
 import logging
 import uuid
+import time
 
 from edge.database.database import initialize_database
 from edge.database.product_repository import get_active_products
 from edge.detection.camera import open_camera
-from edge.manual_demo import (DetectionEpisodeGuard, ManualInputRejected, SKU_CATALOG,
+from edge.manual_demo import (DetectionEpisodeGuard, ManualInputRejected,
+                               MODEL_CLASS_BY_SKU_CLASS, SKU_CATALOG,
                                submit_manual_event)
 from edge.firebase.client import get_reference, initialize
 from edge.model.yolo_detector import DEFAULT_MODEL_PATH, YOLODetector
 from edge.pairing.session_store import get_active_session_for_cart
-from edge.runtime.cart_runtime import resume_session
+from edge.runtime.cart_runtime import resume_session, validated_catalog, StartupError
 
 
 def _product_rows():
     return list(get_active_products())
+
+
+class SessionBinding:
+    """Follow the paired cart; never carry a prompted event between sessions."""
+    def __init__(self, cart_id, attach):
+        self.cart_id = cart_id
+        self.attach = attach
+        self.session = None
+        self.reason = ""
+
+    def refresh(self):
+        previous = self.session
+        meta = get_active_session_for_cart(self.cart_id)
+        if meta is None:
+            self.session = None
+            self.reason = ""
+        elif previous is None or previous.session_id != meta['session_id']:
+            self.session = None
+            try:
+                self.session = self.attach()
+                self.reason = ""
+            except StartupError as error:
+                self.reason = str(error)
+        return self.session is not previous
+
+    def is_current(self, prompted_session):
+        meta = get_active_session_for_cart(self.cart_id)
+        return meta is not None and meta['session_id'] == prompted_session.session_id
 
 
 def main(argv=None):
@@ -34,10 +64,28 @@ def main(argv=None):
     initialize_database()
     initialize()
     firebase_ref = get_reference("/")
-    if get_active_session_for_cart(args.cart_id) is None:
-        parser.error(f"No active session for cart {args.cart_id!r}; pair/start it using the existing app flow first")
     detector = YOLODetector(model_path=args.model)
-    session = resume_session(args.cart_id, detector, firebase_ref)
+    # The checkpoint uses one generic noodles class, while billing has two
+    # operator-selected noodle SKUs. Validate each selected catalogue class
+    # against its explicit model class; keep billing labels distinct.
+    demo_classes = tuple(dict.fromkeys(spec.yolo_class for spec in SKU_CATALOG.values()))
+    demo_class_aliases = {
+        SKU_CATALOG[sku].yolo_class: model_class
+        for sku, model_class in MODEL_CLASS_BY_SKU_CLASS.items()
+    }
+    demo_expected_weights = {
+        spec.yolo_class: spec.grams for spec in SKU_CATALOG.values()
+    }
+    validated_catalog(detector.class_names, demo_classes=demo_classes,
+                      demo_class_aliases=demo_class_aliases,
+                      demo_expected_weights=demo_expected_weights)
+    def attach():
+        return resume_session(args.cart_id, detector, firebase_ref,
+                              demo_classes=demo_classes,
+                              demo_class_aliases=demo_class_aliases,
+                              demo_expected_weights=demo_expected_weights)
+    binding = SessionBinding(args.cart_id, attach)
+    logging.getLogger("ultralytics").setLevel(logging.WARNING)
     products = _product_rows()
     menu = []
     for sku, spec in SKU_CATALOG.items():
@@ -59,23 +107,34 @@ def main(argv=None):
     for number, (sku, _label, grams, _product_id, name) in enumerate(menu, 1):
         print(f"{number}. {name} [{sku}] — {grams}g")
     detection_guard = DetectionEpisodeGuard()
+    last_status = None
     try:
         while True:
+            changed = binding.refresh()
+            if changed:
+                detection_guard = DetectionEpisodeGuard()
+            session = binding.session
+            status = (f"Ready for {args.cart_id}, session {session.session_id}."
+                      if session else f"Waiting for {args.cart_id}: pair it in the app after payment. {binding.reason}")
+            if status != last_status:
+                print(status)
+                last_status = status
             ok, frame = camera.read()
             if not ok:
                 print("Rejected: camera frame unavailable")
                 continue
-            found = detector.detect(frame)
-            available = detection_guard.available(found)
-            for detection in found:
-                print(f"Detected: {detection.yolo_class} confidence={detection.confidence:.1%}")
             cv2.imshow("SmartCart manual weight demo", frame)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
-            if not available:
-                if found:
-                    print("Waiting for the last accepted product to leave the frame before another event.")
+            if session is None:
+                time.sleep(0.1)
                 continue
+            found = detector.detect(frame)
+            available = detection_guard.available(found)
+            if not available:
+                continue
+            for detection in available:
+                print(f"Detected: {detection.yolo_class} confidence={detection.confidence:.1%}")
             try:
                 sku = input("Select SKU (number or SKU; Enter skips): ").strip().upper()
                 if not sku:
@@ -84,26 +143,39 @@ def main(argv=None):
                     sku = menu[int(sku) - 1][0]
                 choices = [item for item in menu if item[0] == sku]
                 if not choices:
-                    print(f"Rejected: unsupported SKU {sku!r}")
+                    print(f"Choose 1–5 only (you entered {sku!r}); Enter skips.")
                     continue
                 _, label, demo_grams, product_id, name = choices[0]
                 print(f"Selected {sku}: {name}; model class {label}")
-                action = input("Action [A]DD / [R]EMOVE (Enter cancels): ").strip().upper()
-                if action not in ("A", "ADD", "R", "REMOVE"):
-                    print("Cancelled: choose A or R.")
+                action = input("ADD [A], REMOVE [R], or signed grams directly (Enter cancels): ").strip().upper()
+                if not action:
+                    print("Cancelled.")
                     continue
-                sign = 1 if action in ("A", "ADD") else -1
-                print(f"Expected demo weight: {demo_grams}g")
-                raw = input(f"Enter signed weight ({'+' if sign > 0 else '-'}{demo_grams}): ").strip()
-                delta = float(raw)
-                if delta * sign <= 0:
-                    raise ManualInputRejected("Weight sign does not match the selected action")
+                if action in ("A", "ADD", "R", "REMOVE"):
+                    sign = 1 if action in ("A", "ADD") else -1
+                    raw = input(f"Enter signed weight ({'+' if sign > 0 else '-'}{demo_grams}; Enter cancels): ").strip()
+                    if not raw:
+                        print("Cancelled.")
+                        continue
+                    delta = float(raw)
+                    if delta * sign <= 0:
+                        raise ManualInputRejected("Weight sign does not match the selected action")
+                elif action.startswith(("+", "-")):
+                    delta = float(action)
+                else:
+                    raise ManualInputRejected(f"Choose A/R or enter +{demo_grams}/-{demo_grams}")
+                # A payment or re-pair may happen while input() is waiting.
+                # Never move a previously prompted action into a new customer's bill.
+                if not binding.is_current(session):
+                    print("Session changed while entering weight. Entry cancelled; present the product again after pairing.")
+                    continue
                 event_id = str(uuid.uuid4())
                 event, result = submit_manual_event(
                     session=session, sku=sku, signed_grams=delta, detections=available,
                     products=products, event_id=event_id)
                 if result.success:
                     detection_guard.consume(event["detected_label"])
+                    print("Move the product out of view before the next event.")
                     verb = "added" if delta > 0 else "removed"
                     print(f"SUCCESS: {name} {verb}.")
                     print(f"Customer cart updated. event_id={event['event_id']}; source={event['source']}")
@@ -117,6 +189,8 @@ def main(argv=None):
             except KeyboardInterrupt:
                 print("\nOperator requested exit.")
                 break
+    except KeyboardInterrupt:
+        print("\nOperator requested exit.")
     finally:
         camera.release()
         cv2.destroyAllWindows()

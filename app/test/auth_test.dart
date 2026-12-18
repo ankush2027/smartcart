@@ -26,7 +26,7 @@ class ControlledRepository implements AuthRepository {
 }
 
 void main() {
-  test('demo repository uses selected role, clears session, and never infers roles from email', () async {
+  test('demo repository always uses customer role and never infers roles from email', () async {
     final repository = InMemoryAuthRepository(delay: Duration.zero);
     expect(repository.currentUser, isNull);
     final customer = await repository.signIn(
@@ -34,16 +34,14 @@ void main() {
       password: 'demo',
     );
     expect(customer.role, UserRole.customer);
-    repository.selectedRole = UserRole.manager;
-    final manager = await repository.signIn(
+    final second = await repository.signIn(
       email: 'customer@example.test',
       password: 'demo',
     );
-    expect(manager.role, UserRole.manager);
-    expect(repository.currentUser, same(manager));
+    expect(second.role, UserRole.customer);
+    expect(repository.currentUser, same(second));
     await repository.signOut();
     expect(repository.currentUser, isNull);
-    expect(repository.selectedRole, UserRole.customer);
     expect(InMemoryAuthRepository().currentUser, isNull);
   });
 
@@ -90,7 +88,6 @@ void main() {
       final controller = AuthController(repository);
       addTearDown(controller.dispose);
       expect(controller.user!.role, UserRole.manager);
-      expect(controller.supportsDevelopmentRoles, isFalse);
       await controller.signOut();
       expect(controller.user!.role, UserRole.manager);
       expect(controller.error, 'Unable to sign out. Please try again.');

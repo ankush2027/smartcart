@@ -14,17 +14,10 @@ abstract interface class CustomerRegistration {
     required String email,
     required String password,
   });
-}
 
-/// Optional Google provider capability, backed by Firebase Authentication.
-abstract interface class GoogleAuthentication {
-  Future<AuthUser> signInWithGoogle();
-}
-
-/// Optional development capability; real authentication resolves its own roles.
-abstract interface class DevelopmentRoleSelection {
-  UserRole get selectedRole;
-  set selectedRole(UserRole role);
+  /// Idempotently provisions the currently authenticated customer in backend
+  /// storage. Failure must not invalidate Firebase authentication.
+  Future<void> ensureCustomerRegistered();
 }
 
 class AuthFailure implements Exception {
@@ -36,4 +29,5 @@ class AuthFailure implements Exception {
 /// Optional live session capability (including the initial restored session).
 abstract interface class AuthStateSource {
   Stream<AuthUser?> get authStateChanges;
+  Future<void> retryAuthState();
 }

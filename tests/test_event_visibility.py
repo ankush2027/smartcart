@@ -60,7 +60,7 @@ def test_runtime_logs_event_boundaries_not_idle_frames(setup, caplog):
     assert not caplog.records
     acquire(rt, 75)
     assert 'Movement received: timestamp=' in caplog.text
-    assert 'Simulated weight received: delta=+75 g direction=ADD' in caplog.text
+    assert 'Weight received: delta=+75 g direction=ADD' in caplog.text
     assert 'Dispatch job queued: ADD frame_present=True' in caplog.text
     assert dispatch_next(rt).status == 'committed'
     assert 'Recognition result:' in caplog.text

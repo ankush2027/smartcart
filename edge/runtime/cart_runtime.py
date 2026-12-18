@@ -39,18 +39,42 @@ def validate_model_path(path):
     return path
 
 
-def validated_catalog(class_names, *, demo_classes=None):
-    """Build a billing catalog, requiring exact vocabulary unless explicitly subsetted."""
+def validated_catalog(class_names, *, demo_classes=None, demo_class_aliases=None,
+                      demo_expected_weights=None):
+    """Build a billing catalog, requiring exact vocabulary unless explicitly subsetted.
+
+    ``demo_class_aliases`` maps a catalogue class to a class emitted by the
+    model. This is only for a deliberately selected demo menu where one model
+    class can represent multiple operator-selected catalogue variants.
+    """
     names = tuple(class_names)
     if (not names or any(not isinstance(n, str) or not n.strip() for n in names)
             or len(set(names)) != len(names)):
         raise StartupError('Model vocabulary is empty or ambiguous')
     selected = None
+    aliases = None
+    expected_weights = None
     if demo_classes is not None:
         selected = tuple(demo_classes)
         if (not selected or any(not isinstance(n, str) or not n.strip() for n in selected)
-                or len(set(selected)) != len(selected) or not set(selected).issubset(names)):
-            raise StartupError('Demo classes must be unique model classes')
+                or len(set(selected)) != len(selected)):
+            raise StartupError('Demo classes must be unique catalogue classes')
+        if demo_class_aliases is None:
+            if not set(selected).issubset(names):
+                raise StartupError('Demo classes must be unique model classes')
+        else:
+            aliases = dict(demo_class_aliases)
+            if (set(aliases) != set(selected)
+                    or any(not isinstance(v, str) or v not in names for v in aliases.values())):
+                raise StartupError('Demo class aliases must map every catalogue class to a model class')
+        if demo_expected_weights is not None:
+            expected_weights = dict(demo_expected_weights)
+            if (set(expected_weights) != set(selected)
+                    or any(not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0
+                           for v in expected_weights.values())):
+                raise StartupError('Demo expected weights must cover every selected class with positive grams')
+    elif demo_class_aliases is not None or demo_expected_weights is not None:
+        raise StartupError('Demo aliases and weights require an explicit demo class subset')
     catalog = []
     for pid, name, _barcode, price, weight, label in get_active_products():
         if (not isinstance(label, str) or not label.strip()
@@ -59,7 +83,9 @@ def validated_catalog(class_names, *, demo_classes=None):
                 or not math.isfinite(price) or price < 0):
             raise StartupError('Catalog requires valid unique classes, weights and prices')
         if selected is None or label in selected:
-            catalog.append(ProductInfo(pid, label, name, price, weight))
+            catalog.append(ProductInfo(pid, label, name, price,
+                                        expected_weights.get(label, weight)
+                                        if expected_weights is not None else weight))
     labels = [p.yolo_class for p in catalog]
     if len(set(labels)) != len(labels):
         raise StartupError('Model/catalog vocabulary mismatch or duplicate catalog class')
@@ -70,10 +96,13 @@ def validated_catalog(class_names, *, demo_classes=None):
     return catalog
 
 
-def resume_session(cart_id, detector, firebase_ref, *, demo_classes=None):
+def resume_session(cart_id, detector, firebase_ref, *, demo_classes=None,
+                   demo_class_aliases=None, demo_expected_weights=None):
     if not isinstance(cart_id, str) or not cart_id.strip():
         raise StartupError('An explicit stable cart ID is required')
-    catalog = validated_catalog(detector.class_names, demo_classes=demo_classes)
+    catalog = validated_catalog(detector.class_names, demo_classes=demo_classes,
+                                demo_class_aliases=demo_class_aliases,
+                                demo_expected_weights=demo_expected_weights)
     meta = get_active_session_for_cart(cart_id.strip())
     if meta is None:
         raise StartupError('No active session for this cart; start one through the existing lifecycle')

@@ -51,6 +51,28 @@ class _ManagerScreenState extends State<ManagerScreen> {
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 12),
+                if (widget.auth.statusError != null) ...[
+                  Card(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            widget.auth.statusError!,
+                            style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                          ),
+                          OutlinedButton(
+                            onPressed: widget.auth.isBusy ? null : widget.auth.retryAuthState,
+                            child: Text(widget.auth.isBusy ? 'Checking…' : 'Retry account check'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (_manager.isDemo) ...[
                   const Text(
                     'Development demo • Sample monitoring data. No live SmartCart connection.',

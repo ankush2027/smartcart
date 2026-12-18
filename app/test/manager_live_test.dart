@@ -276,7 +276,8 @@ void main() {
       await tester.scrollUntilVisible(find.text('Logout'), 250);
       await tester.tap(find.text('Logout'));
       await tester.pumpAndSettle();
-      expect(find.text('Welcome Back'), findsOneWidget);
+      expect(find.text('Customer Login'), findsOneWidget);
+      expect(find.text('Manager Login'), findsOneWidget);
       expect(reader.active, 0);
       reader.data.add({'stale': sessionFixture()});
       await tester.pump();

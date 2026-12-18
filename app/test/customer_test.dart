@@ -211,7 +211,8 @@ void main() {
       await showCustomer(tester, repository);
       await tester.tap(find.text('Logout'));
       await tester.pumpAndSettle();
-      expect(find.text('Welcome Back'), findsOneWidget);
+      expect(find.text('Customer Login'), findsOneWidget);
+      expect(find.text('Manager Login'), findsOneWidget);
       pending.complete(sampleCart());
       await tester.pumpAndSettle();
       expect(find.text('Customer Cart'), findsNothing);

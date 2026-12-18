@@ -22,6 +22,15 @@ Future<void> enterCredentials(WidgetTester tester) async {
   );
 }
 
+Future<void> openCustomerLogin(WidgetTester tester) async {
+  final button = find.text('Customer Login');
+  if (button.evaluate().isNotEmpty) {
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+  }
+}
+
 class PendingRepository implements AuthRepository {
   final result = Completer<AuthUser>();
   @override
@@ -34,71 +43,61 @@ class PendingRepository implements AuthRepository {
 }
 
 void main() {
-  testWidgets('unauthenticated root shows login and validates input', (
+  testWidgets(
+    'unauthenticated root offers separate roles and validates customer input',
+    (tester) async {
+      await tester.pumpWidget(
+        SmartCartApp(
+          managerRepository: MockManagerRepository(),
+          cartRepository: MockCartRepository(),
+          authRepository: InMemoryAuthRepository(),
+        ),
+      );
+      expect(find.text('Customer Login'), findsOneWidget);
+      expect(find.text('Manager Login'), findsOneWidget);
+      await tester.tap(find.text('Customer Login'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Sign In as Customer'));
+      await tester.tap(find.text('Sign In as Customer'));
+      await tester.pumpAndSettle();
+      expect(find.text('Please enter a valid email address.'), findsOneWidget);
+      expect(find.text('Password is required.'), findsOneWidget);
+      expect(find.text('Logout'), findsNothing);
+    },
+  );
+
+  testWidgets('customer sign-in and logout are driven by auth state', (
     tester,
   ) async {
     await tester.pumpWidget(
       SmartCartApp(
         managerRepository: MockManagerRepository(),
         cartRepository: MockCartRepository(),
-        authRepository: InMemoryAuthRepository(),
+        authRepository: InMemoryAuthRepository(delay: Duration.zero),
       ),
     );
-    expect(find.text('Welcome Back'), findsOneWidget);
-    expect(find.text('Development demo only'), findsOneWidget);
-    await tester.ensureVisible(find.text('Sign In'));
-    await tester.tap(find.text('Sign In'));
+    await openCustomerLogin(tester);
+    await enterCredentials(tester);
+    await tester.ensureVisible(find.text('Sign In as Customer'));
+    await tester.tap(find.text('Sign In as Customer'));
     await tester.pumpAndSettle();
-    expect(find.text('Please enter a valid email address.'), findsOneWidget);
-    expect(find.text('Password is required.'), findsOneWidget);
+    expect(find.text('Customer Cart'), findsOneWidget);
+    expect(find.text('Manager Dashboard'), findsNothing);
+    await tester.scrollUntilVisible(find.text('Logout'), 300);
+    await tester.tap(find.text('Logout'));
+    await tester.pumpAndSettle();
+    expect(find.text('Customer Login'), findsOneWidget);
     expect(find.text('Logout'), findsNothing);
+    await tester.tap(find.text('Customer Login'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextFormField>(find.widgetWithText(TextFormField, 'Password'))
+          .controller!
+          .text,
+      isEmpty,
+    );
   });
-
-  for (final role in UserRole.values) {
-    testWidgets('${role.label} sign-in and logout are driven by auth state', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        SmartCartApp(
-          managerRepository: MockManagerRepository(),
-          cartRepository: MockCartRepository(),
-          authRepository: InMemoryAuthRepository(delay: Duration.zero),
-        ),
-      );
-      if (role == UserRole.manager) {
-        await tester.tap(find.byType(DropdownButtonFormField<UserRole>));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Manager').last);
-        await tester.pumpAndSettle();
-      }
-      await enterCredentials(tester);
-      await tester.ensureVisible(find.text('Sign In'));
-      await tester.tap(find.text('Sign In'));
-      await tester.pumpAndSettle();
-      if (role == UserRole.customer) {
-        expect(find.text('Customer Cart'), findsOneWidget);
-      } else {
-        expect(find.text('Manager Dashboard'), findsOneWidget);
-      }
-      expect(find.text('Welcome Back'), findsNothing);
-      await tester.scrollUntilVisible(find.text('Logout'), 300);
-      await tester.tap(find.text('Logout'));
-      await tester.pumpAndSettle();
-      expect(find.text('Welcome Back'), findsOneWidget);
-      expect(find.text('Logout'), findsNothing);
-      expect(
-        tester
-            .widget<TextFormField>(
-              find.widgetWithText(TextFormField, 'Password'),
-            )
-            .controller!
-            .text,
-        isEmpty,
-      );
-      final context = tester.element(find.text('Welcome Back'));
-      expect(Navigator.of(context).canPop(), isFalse);
-    });
-  }
 
   testWidgets('password is obscured and can be revealed', (tester) async {
     await tester.pumpWidget(
@@ -108,6 +107,7 @@ void main() {
         authRepository: InMemoryAuthRepository(),
       ),
     );
+    await openCustomerLogin(tester);
     final password = find.widgetWithText(TextField, 'Password');
     expect(tester.widget<TextField>(password).obscureText, isTrue);
     await tester.tap(find.byTooltip('Show password'));
@@ -126,14 +126,17 @@ void main() {
           authRepository: repository,
         ),
       );
+      await openCustomerLogin(tester);
       expect(find.text('Temporary test role'), findsNothing);
       await enterCredentials(tester);
-      await tester.ensureVisible(find.text('Sign In'));
-      await tester.tap(find.text('Sign In'));
+      await tester.ensureVisible(find.text('Sign In as Customer'));
+      await tester.tap(find.text('Sign In as Customer'));
       await tester.pump();
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        tester
+            .widget<FilledButton>(find.byKey(const Key('submit_sign_in')))
+            .onPressed,
         isNull,
       );
       repository.result.completeError(
@@ -145,7 +148,7 @@ void main() {
         find.textContaining('private implementation detail'),
         findsNothing,
       );
-      expect(find.text('Sign In'), findsOneWidget);
+      expect(find.text('Sign In as Customer'), findsOneWidget);
     },
   );
 
@@ -168,8 +171,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Sign In'));
-    expect(find.text('Sign In').hitTestable(), findsOneWidget);
+    await openCustomerLogin(tester);
+    await tester.ensureVisible(find.text('Sign In as Customer'));
+    expect(find.text('Sign In as Customer').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
